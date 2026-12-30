@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Diagnostics;
 using System.Drawing;
 using System.Drawing.Drawing2D;
@@ -26,10 +26,10 @@ sealed partial class NaiwaIsland : Form
 
     enum Mode { Idle, Running, Paused, Done }
 
-    readonly Color background = Color.FromArgb(25, 23, 20);
-    readonly Color foreground = Color.FromArgb(249, 232, 200);
-    readonly Color accent = Color.FromArgb(255, 219, 139);
-    readonly Color secondary = Color.FromArgb(63, 51, 36);
+    readonly Color background = Ink.Base;
+    readonly Color foreground = Ink.Type;
+    readonly Color accent = Ink.Gold;
+    readonly Color secondary = Ink.Paper;
     readonly System.Windows.Forms.Timer update = new System.Windows.Forms.Timer { Interval = 16 };
     readonly Stopwatch clock = Stopwatch.StartNew();
     readonly Image mascot = Image.FromStream(typeof(NaiwaIsland).Assembly.GetManifestResourceStream("mascot.png"));
@@ -95,29 +95,40 @@ sealed partial class NaiwaIsland : Form
         screenOffEntry.AccessibleName = "熄屏";
         InitializeLocation();
         back = MakeButton("‹ 返回", 115, 8, 64, 27, delegate {
-            if (locationView) SetLocationView(false);
+            if (page!=null) ReturnPage();
+            else if (locationView) SetLocationView(false);
             else if (brightnessView) SetBrightnessView(false);
             else if (soundView) SetSoundView(false);
             else SetTimerView(false);
         });
-        muteEntry = MakeButton("", 16, 48, 37, 37, delegate { ToggleSoundMute(); });
+        muteEntry = MakeButton("", 16, 57, 37, 37, delegate { ToggleSoundMute(); });
         ((PillButton)muteEntry).SpeakerIcon = true;
         minutes = MakeNumber("分钟", 115, 72, 0, 99);
         seconds = MakeNumber("秒数", 205, 72, 10, 59);
-        ten = MakeButton("10 秒", 115, 108, 58, 29, delegate { SetDuration(10); });
-        one = MakeButton("1 分钟", 180, 108, 66, 29, delegate { SetDuration(60); });
-        five = MakeButton("5 分钟", 253, 108, 66, 29, delegate { SetDuration(300); });
-        start = MakeButton("开始计时", 115, 149, 108, 34, delegate { StartSelected(); });
+        ten = MakeButton("10 秒", 115, 111, 58, 29, delegate { SetDuration(10); });
+        one = MakeButton("1 分钟", 180, 111, 66, 29, delegate { SetDuration(60); });
+        five = MakeButton("5 分钟", 253, 111, 66, 29, delegate { SetDuration(300); });
+        start = MakeButton("开始计时", 115, 153, 204, 34, delegate { StartSelected(); });
         action = MakeButton("暂停", 115, 149, 108, 34, delegate { PerformAction(); });
         reset = MakeButton("结束", 230, 149, 68, 34, delegate { ResetClock(); });
         foreach (var button in new[] { start, action }) { ((PillButton)button).Primary = true; button.ForeColor = background; }
         ReadPowerStatus();
+        InitializeTools();
+        soundEntry.ForeColor=Ink.Mist;brightnessEntry.ForeColor=Ink.Gold;locationEntry.ForeColor=Ink.Peach;
+        screenOffEntry.ForeColor=Ink.Coral;timerEntry.ForeColor=Ink.Gold;
         RememberDefaultControls();
         InitializeMusic();
         InitializeNotices();
+        SetupPlus();
         menu.Items.Add("退出奶娃灵动岛", null, delegate { Close(); });
+        StyleMenu(menu);
         ContextMenuStrip = menu;
         KeyDown += delegate(object sender, KeyEventArgs e) {
+            if(page!=null){
+                if(e.KeyCode==Keys.Escape){e.SuppressKeyPress=true;ReturnPage();}
+                else if(e.KeyCode==Keys.Enter&&page.AcceptButton!=null){e.SuppressKeyPress=true;page.AcceptButton.PerformClick();}
+                return;
+            }
             if ((soundView || brightnessView) && (e.KeyCode == Keys.Left || e.KeyCode == Keys.Right || e.KeyCode == Keys.Home || e.KeyCode == Keys.End))
             {
                 int current = brightnessView ? brightnessPercent : volumePercent;
@@ -135,7 +146,7 @@ sealed partial class NaiwaIsland : Form
             if (e.Button != MouseButtons.Left) return;
             if (HandleNoticeClick(e.X)) return;
             int mainX = e.X - PrimaryPixelLeft;
-            if ((soundView || brightnessView) && mainX >= Px(60) && mainX <= Px(300) && e.Y >= Px(51) && e.Y <= Px(83))
+            if ((soundView || brightnessView) && mainX >= Px(60) && mainX <= Px(300) && e.Y >= Px(51) && e.Y <= Px(94))
             {
                 Capture = draggingVolume = true;
                 TrackAdjustment(e.X);
@@ -144,6 +155,7 @@ sealed partial class NaiwaIsland : Form
             if (musicPrimary)
             {
                 if (e.X < PrimaryPixelLeft) { SetMusicPrimary(false); return; }
+                if (StartSeek(mainX,e.Y)) return;
                 string command = CompactActionAt(e.Location);
                 if (command == null) SetMusicExpanded(!musicExpanded);
                 else if (command == "next" ? canNext : canToggle) await SendMedia(command);
@@ -152,13 +164,14 @@ sealed partial class NaiwaIsland : Form
             if (ShowMusicSwitch && e.X >= SecondaryPixelLeft) { SetMusicPrimary(true); return; }
             if (!expanded) SetExpanded(true);
         };
-        MouseMove += delegate(object sender, MouseEventArgs e) { if (draggingVolume) TrackAdjustment(e.X); };
+        MouseMove += delegate(object sender, MouseEventArgs e) { if (seeking) MoveSeek(e.X); if (draggingVolume) TrackAdjustment(e.X); };
         MouseUp += delegate(object sender, MouseEventArgs e) {
+            if (seeking) { EndSeek(); return; }
             if (!draggingVolume) return;
             if (brightnessView) SetBrightnessPercent(AdjustmentAt(e.X));
             Capture = draggingVolume = false;
         };
-        MouseCaptureChanged += delegate { if (!Capture) draggingVolume = false; };
+        MouseCaptureChanged += delegate { if (!Capture) draggingVolume = seeking = false; };
         update.Tick += delegate { Frame(); };
         ApplyGeometry();
         SyncControls();
@@ -166,7 +179,7 @@ sealed partial class NaiwaIsland : Form
             Shown += delegate {
                 notesWindow = new NotesWindow(this);
                 PositionNotesWindow();
-                notesWindow.Show(this);
+                AttachDrop(notesWindow); notesWindow.Show(this);
             };
         update.Start();
     }
@@ -202,17 +215,20 @@ sealed partial class NaiwaIsland : Form
             BackColor = background, ForeColor = foreground,
             Bounds = new Rectangle(Px(x), Px(y), Px(w), Px(h)), Cursor = Cursors.Hand
         };
+        if(label=="×")button.AccessibleName="收起";
+        if(label=="‹ 返回")button.AccessibleName="返回上一级";
         button.Click += click;
         (container ?? this).Controls.Add(button);
         return button;
     }
 
-    sealed class PillButton : Button
+    sealed partial class PillButton : Button
     {
         bool hovered;
         public PillButton() { DoubleBuffered = true; }
         public bool Primary { get; set; }
         public bool OutlineOnly { get; set; }
+        public ToolIcon Glyph;
         public bool ClockIcon { get; set; }
         public bool SpeakerIcon { get; set; }
         public bool SunIcon { get; set; }
@@ -233,16 +249,12 @@ sealed partial class NaiwaIsland : Form
                 island.PaintSharedMusicBackground(e.Graphics, island.PrimaryPixelLeft - Left, -Top);
             }
             e.Graphics.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
-            using (var path = Rounded(Width - 2, Height - 2, (Height - 2) / 2f))
-            using (var fill = new SolidBrush(WarmPalette ? (hovered ? Color.FromArgb(255, 235, 186) : Color.FromArgb(255, 226, 160)) : Primary ? (hovered ? Color.FromArgb(255, 231, 169) : Color.FromArgb(255, 219, 139)) :
-                hovered && Enabled ? Color.FromArgb(63, 51, 36) : Color.FromArgb(37, 31, 24)))
-            using (var border = new Pen((Focused || (OutlineOnly && hovered)) && Enabled ?
-                Color.FromArgb(255, 219, 139) : OutlineOnly ? Color.FromArgb(184, 158, 106) : WarmPalette ? Color.FromArgb(177, 138, 65) : Color.FromArgb(114, 91, 59)))
-            {
-                e.Graphics.TranslateTransform(1, 1);
-                if (!OutlineOnly) e.Graphics.FillPath(fill, path);
-                e.Graphics.DrawPath(border, path);
-                e.Graphics.ResetTransform();
+            Chrome(e.Graphics);
+            if(Text=="×")return;
+            if (Glyph!=ToolIcon.None){
+                PaintTool(e.Graphics,Glyph,Text.Length>0?Height*.57f:Width/2f,Height/2f,Height,IconColor(Glyph));
+                if(Text.Length>0)TextRenderer.DrawText(e.Graphics,Text,Font,new Rectangle(Height-4,0,Width-Height,Height),ForeColor,TextFormatFlags.VerticalCenter|TextFormatFlags.HorizontalCenter);
+                return;
             }
             if (ClockIcon)
             {
@@ -297,23 +309,28 @@ sealed partial class NaiwaIsland : Form
                 return;
             }
             var textFlags = TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix;
+            if(OutlineOnly&&(Text=="上一首"||Text=="下一首"||Text=="播放"||Text=="暂停")){
+                PaintTransport(e.Graphics,Text,Width,Height,Enabled);
+                return;
+            }
             if (OutlineOnly)
             {
                 var shadow = ClientRectangle;
                 shadow.Offset(1, 1);
                 TextRenderer.DrawText(e.Graphics, Text, Font, shadow, Color.FromArgb(35, 25, 13), textFlags);
             }
-            TextRenderer.DrawText(e.Graphics, Text, Font, ClientRectangle, ForeColor, textFlags);
+            TextRenderer.DrawText(e.Graphics, Text, Font, ClientRectangle, !Enabled?Color.FromArgb(156,148,134):Text=="删除"||Text=="清空"||Text=="确认删除"?Ink.Coral:ForeColor, textFlags);
         }
     }
 
     NumericUpDown MakeNumber(string label, int x, int y, int value, int max)
     {
-        var input = new NumericUpDown {
+        var input = new StepInput {
             AccessibleName = label, Minimum = 0, Maximum = max, Value = value,
             TextAlign = HorizontalAlignment.Center, Font = new Font("Microsoft YaHei UI", 11),
-            BackColor = secondary, ForeColor = foreground, Location = new Point(Px(x), Px(y)), Width = Px(61)
+            BackColor = secondary, ForeColor = foreground, Location = new Point(Px(x+4), Px(y+4)), Width = Px(53)
         };
+        input.Enter+=delegate{Invalidate();};input.Leave+=delegate{Invalidate();};
         Controls.Add(input);
         return input;
     }
@@ -369,6 +386,7 @@ sealed partial class NaiwaIsland : Form
 
     void SetExpanded(bool value)
     {
+        ClearPages();
         expanded = value;
         soundView = brightnessView = locationView = false;
         locationRequest++;
@@ -389,13 +407,13 @@ sealed partial class NaiwaIsland : Form
     {
         SyncNoticeControls();
         SyncMusicControls();
-        bool open = !musicPrimary && !noticePrimary && expanded && width >= 346 && height >= 112;
+        bool open = page==null && !musicPrimary && !noticePrimary && expanded && width >= 346 && height >= 112;
         bool timerOpen = open && timerView && height >= 195;
-        close.Visible = open;
+        if(page==null)close.Visible = open;
         timerEntry.Visible = soundEntry.Visible = brightnessEntry.Visible = locationEntry.Visible = screenOffEntry.Visible =
             open && !timerView && !soundView && !brightnessView && !locationView;
-        back.Visible = open && (timerView || soundView || brightnessView || locationView) && mode != Mode.Done;
-        back.Left = NoticeInset + Px(soundView || brightnessView || locationView ? 16 : 115);
+        if(page==null)back.Visible = open && (timerView || soundView || brightnessView || locationView) && mode != Mode.Done;
+        if(page==null)back.Left = NoticeInset + Px(soundView || brightnessView || locationView ? 16 : 115);
         foreach (var control in new[] { close, back, muteEntry })
         {
             bool warm = soundView || brightnessView || locationView;
@@ -411,6 +429,8 @@ sealed partial class NaiwaIsland : Form
         action.Visible = reset.Visible = timerOpen && !edit;
         action.Text = mode == Mode.Done ? "再来一次" : mode == Mode.Paused ? "继续" : "暂停";
         reset.Text = mode == Mode.Done ? "关闭" : "结束";
+        SyncPage();
+        SyncAgenda();
         Cursor = expanded ? Cursors.Default : Cursors.Hand;
     }
 
@@ -434,21 +454,23 @@ sealed partial class NaiwaIsland : Form
                 nextBrightnessRead = now + 1200;
                 RefreshBrightness();
             }
-            if (testOutput == null) CheckFullscreen(GetForegroundWindow());
+            if (!capturing && testOutput == null) CheckFullscreen(GetForegroundWindow());
         }
         bool counting = mode == Mode.Running || mode == Mode.Paused;
-        float newWidth = Ease(width, noticePrimary ? (noticeExpanded ? 354 : NoticeCompactWidth) : musicPrimary ? (musicExpanded ? 354 : 202) : expanded ? 354 : counting ? 202 : 170);
-        float newHeight = Ease(height, noticePrimary ? (noticeExpanded ? 268 : NoticeCompactHeight) : musicPrimary ? (musicExpanded ? 181 : 44) : expanded ? (locationView ? 166 : soundView || brightnessView ? 124 : timerView ? 205 : 125) : counting ? 48 : 41);
-        float newX = Ease(mascotX, expanded ? -116 : counting ? -54 : 0);
-        float newY = Ease(mascotY, expanded ? (timerView ? 26 : 17) : counting ? 12 : -35);
+        float newWidth = Ease(width, noticePrimary ? (noticeExpanded ? 354 : NoticeCompactWidth) : musicPrimary ? (musicExpanded ? 354 : 202) : page!=null ? 420 : AgendaHome ? HomeWidth : expanded ? 354 : counting ? 202 : 170);
+        float newHeight = Ease(height, noticePrimary ? (noticeExpanded ? 268 : NoticeCompactHeight) : musicPrimary ? (musicExpanded ? 181 : 44) : page!=null ? PageHeight : expanded ? (locationView ? 166 : soundView || brightnessView ? 124 : timerView ? 205 : HomeHeight) : counting ? 48 : 41);
+        float newX = Ease(mascotX, AgendaHome ? HomeWidth/2f-292 : expanded ? -116 : counting ? -54 : 0);
+        float newY = Ease(mascotY, AgendaHome ? 34 : expanded ? (timerView ? 26 : 17) : counting ? 12 : -35);
         float newMascotWidth = Ease(mascotWidth, expanded ? 126 : counting ? 180 : 510);
         bool mascotMoving = mascotX != newX || mascotY != newY || mascotWidth != newMascotWidth;
         mascotWidth = newMascotWidth;
         float newSecondaryWidth = Ease(secondaryWidth, IslandBall);
         float newSecondaryHeight = Ease(secondaryHeight, IslandBall);
         bool noticeResizing = AdvanceNoticeSlot();
-        bool resizing = noticeResizing || newWidth != width || newHeight != height ||
+        float cardTarget=Ease(cardHeight,visibleCard==null?0:61);
+        bool resizing = cardHeight!=cardTarget || noticeResizing || newWidth != width || newHeight != height ||
             newSecondaryWidth != secondaryWidth || newSecondaryHeight != secondaryHeight;
+        cardHeight=cardTarget;
         secondaryWidth = newSecondaryWidth;
         secondaryHeight = newSecondaryHeight;
         width = newWidth;
@@ -464,7 +486,7 @@ sealed partial class NaiwaIsland : Form
         int totalSeconds = (int)((remaining + 999) / 1000);
         bool changed = shownSeconds != totalSeconds;
         shownSeconds = totalSeconds;
-        bool mascotVisible = !musicPrimary && !noticePrimary &&
+        bool mascotVisible = page==null && !musicPrimary && !noticePrimary &&
             !soundView && !brightnessView && !locationView;
         Point pointer = MousePosition;
         bool blink = now % 5800 > 5660;
@@ -474,6 +496,12 @@ sealed partial class NaiwaIsland : Form
         if (!fullscreenHidden && (resizing || changed || mascotChanged || (musicPrimary && mediaPlaying)))
             Invalidate();
         if (testOutput != null) Verify();
+        else if (!IsDisposed) {
+            bool motion = resizing || mascotMoving || seeking || draggingVolume;
+            int ms = fullscreenHidden ? 250 : motion ? 16 : musicPrimary && mediaPlaying ? 33 :
+                mascotChanged ? 32 : eco ? 90 : 32;
+            if (update.Interval != ms) update.Interval = ms;
+        }
     }
 
     void CheckFullscreen(IntPtr window)
@@ -517,7 +545,7 @@ sealed partial class NaiwaIsland : Form
     void ApplyGeometry()
     {
         var screen = Screen.PrimaryScreen.WorkingArea;
-        int w = Px(width), h = Px(height);
+        int w = Px(width), h = Px(height)+Px(cardHeight);
         bool pair = ShowMusicSwitch;
         int otherW = Px(secondaryWidth), otherH = Px(secondaryHeight);
         int groupWidth = w + NoticeGroupWidth + (pair ? Px(IslandGap) + otherW : 0);
@@ -525,6 +553,7 @@ sealed partial class NaiwaIsland : Form
         Bounds = new Rectangle(screenLeft, screen.Top + Px(8), groupWidth,
             Math.Max(NoticeGroupHeight, pair ? Math.Max(h, SecondaryPixelTop + otherH) : h));
         PositionNotesWindow();
+        PositionCard();
         using (var path = Rounded(w, h, Math.Min(Px(23), h / 2f)))
         {
             using (var shift = new Matrix())
@@ -615,6 +644,7 @@ sealed partial class NaiwaIsland : Form
         g.ScaleTransform(scale, scale);
         if (noticePrimary) { PaintNotices(g); return; }
         if (musicPrimary) { PaintMusic(g); return; }
+        if(page!=null){PaintPage(g);return;}
         if (locationView) { PaintLocation(g); return; }
         if (soundView || brightnessView) { PaintSound(g); return; }
         bool standby = !expanded && mode == Mode.Idle;
@@ -623,14 +653,21 @@ sealed partial class NaiwaIsland : Form
             (int)(25 + 206 * crop), (int)(23 + 173 * crop), (int)(20 + 83 * crop))))
             g.FillRectangle(skin, 0, 0, width, height);
         using (var outline = Rounded(width - 1, height - 1, Math.Min(23, (height - 1) / 2)))
-        using (var pen = new Pen(Color.FromArgb(105, 86, 59), 1))
+        using (var pen = new Pen(Color.FromArgb(126, 103, 72), 1))
             g.DrawPath(pen, outline);
 
-        if (expanded && width >= 300 && height >= 100) PaintPowerStatus(g, powerLine, batteryLevel);
+        BehindPortrait(g);
+        if (expanded && width >= 300 && height >= 100) {
+            var saved=g.Save();
+            if(AgendaHome)g.TranslateTransform(Math.Max(0,width-354),0);
+            PaintPowerStatus(g,powerLine,batteryLevel);
+            g.Restore(saved);
+        }
         var pointer = PointToClient(MousePosition);
         pointer.X -= PrimaryPixelLeft;
         float center = width / 2 + mascotX;
-        g.DrawImage(expanded ? fadedMascot : mascot, center - mascotWidth / 2, mascotY, mascotWidth, mascotWidth * 317 / 360);
+        if (!DrawSkiaPortrait(g,center))
+            g.DrawImage(expanded ? fadedMascot : mascot, center - mascotWidth / 2, mascotY, mascotWidth, mascotWidth * 317 / 360);
         float eyeScale = mascotWidth / 180;
         float dx = expanded ? 1.1f : 0, dy = 0;
         if (pointer.X >= -Px(38) && pointer.X <= Width + Px(38) &&
@@ -674,6 +711,8 @@ sealed partial class NaiwaIsland : Form
         DrawText(g, mode == Mode.Done ? "时间到" : mode == Mode.Paused ? "已暂停" : mode == Mode.Running ? "计时中" : "倒计时", 113, 41, 18, foreground, false);
         if (mode == Mode.Idle)
         {
+            foreach(var number in new[]{minutes,seconds})
+                Tile(g,(number.Left-NoticeInset)/scale-5,number.Top/scale-5,number.Width/scale+9,number.Height/scale+10,8,Ink.Paper,number.ContainsFocus?accent:Ink.Rule);
             DrawText(g, "分", 181, 74, 15, foreground, false);
             DrawText(g, "秒", 271, 74, 15, foreground, false);
         }
@@ -902,7 +941,7 @@ sealed partial class NaiwaIsland : Form
 
     protected override void Dispose(bool disposing)
     {
-        if (disposing) { StopChatSignals(); update.Dispose(); fadedMascot.Dispose(); mascot.Dispose(); musicBackground.Dispose(); musicStandbyEyes.Dispose(); if (musicBackgroundFrame != null) musicBackgroundFrame.Dispose(); menu.Dispose(); }
+        if (disposing) { hints.Dispose();pageFont.Dispose();DisposeSkia(); StopPlus(); StopChatSignals(); update.Dispose(); fadedMascot.Dispose(); mascot.Dispose(); musicBackground.Dispose(); musicStandbyEyes.Dispose(); if (musicBackgroundFrame != null) musicBackgroundFrame.Dispose(); menu.Dispose(); }
         base.Dispose(disposing);
     }
 

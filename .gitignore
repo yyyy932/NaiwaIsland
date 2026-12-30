@@ -2,3 +2,8 @@
 *.pdb
 /bin/
 /obj/
+/*.dll
+/engine/*
+!/engine/translate.py
+*.zip
+__pycache__/

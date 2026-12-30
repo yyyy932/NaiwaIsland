@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Drawing2D;
@@ -14,6 +14,8 @@ sealed partial class NaiwaIsland
 {
     sealed class IslandNotice
     {
+        public IntPtr SourceWindow;
+        public uint SourcePid;
         public string Key, App, Sender, Preview, AppId;
         public DateTimeOffset Created;
     }
@@ -175,7 +177,7 @@ sealed partial class NaiwaIsland
     void SyncNoticeControls()
     {
         foreach (var control in defaultControlLeft)
-            control.Key.Left = control.Value + NoticeInset;
+            if(page==null||(control.Key!=close&&control.Key!=back))control.Key.Left = control.Value + NoticeInset + (AgendaHome && control.Key!=agenda ? Px(Math.Max(0,width-354)) : 0);
         var ballPosition = new Point(NoticeOtherLeft + (Px(noticeOtherWidth) - Px(IslandBall)) / 2,
             NoticeOtherTop + (Px(noticeOtherHeight) - Px(IslandBall)) / 2);
         noticeBall.Location = noticeReturn.Location = ballPosition;
@@ -331,6 +333,8 @@ sealed partial class NaiwaIsland
     }
     void UpdateNoticeList()
     {
+        bool freeze = noticeList.IsHandleCreated && noticeList.Visible;
+        if(freeze) Redraw(noticeList.Handle,11,IntPtr.Zero,IntPtr.Zero);
         int scroll = -noticeList.AutoScrollPosition.Y;
         noticeList.SuspendLayout();
         try
@@ -343,7 +347,7 @@ sealed partial class NaiwaIsland
                 var items = notices.Where(item => item.App == app).ToList();
                 if (items.Count == 0) continue;
                 var heading = new Label {
-                    Text = app + " · " + items.Count + " 条",
+                    Text = app + " · " + items.Count + " 条", BackColor=Color.Transparent,
                     Bounds = new Rectangle(Px(9), Px(y), Px(295), Px(21)), ForeColor = accent,
                     Font = new Font("Microsoft YaHei UI", 9, FontStyle.Bold)
                 };
@@ -373,6 +377,7 @@ sealed partial class NaiwaIsland
         }
         finally {
             noticeList.ResumeLayout();
+            if(freeze) {Redraw(noticeList.Handle,11,new IntPtr(1),IntPtr.Zero);noticeList.Invalidate(true);}
             if (noticeList.IsHandleCreated) ShowScrollBar(noticeList.Handle, 1, false);
         }
     }
@@ -382,7 +387,7 @@ sealed partial class NaiwaIsland
         public NoticeRow() { DoubleBuffered = true; }
 
         public string Sender, Preview;
-        public Color PreviewColor = Color.FromArgb(205, 189, 160);
+        public Color PreviewColor = Ink.Sub;
         public bool DrawFrame = true;
         bool over;
 
@@ -421,8 +426,8 @@ sealed partial class NaiwaIsland
             e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
             if (DrawFrame)
             using (var path = Rounded(Width - 2, Height - 2, (Height - 2) / 2f))
-            using (var fill = new SolidBrush(over ? Color.FromArgb(200, 63, 51, 36) : Color.FromArgb(145, 37, 31, 24)))
-            using (var border = new Pen(Focused ? Color.FromArgb(255, 219, 139) : Color.FromArgb(114, 91, 59)))
+            using (var fill = new SolidBrush(over ? Color.FromArgb(230, Ink.Lift) : Color.FromArgb(225, Ink.Paper)))
+            using (var border = new Pen(Focused ? Ink.Gold : Ink.Rule))
             {
                 e.Graphics.TranslateTransform(1, 1);
                 e.Graphics.FillPath(fill, path);
@@ -446,14 +451,15 @@ sealed partial class NaiwaIsland
     async void PollNotices(long now)
     {
         if (noticesBusy || now < nextNoticePoll) return;
-        nextNoticePoll = now + 1200;
+        lastQuery=now;
+        nextNoticePoll = now + (watching ? 15000 : 1800);
         noticesBusy = true;
         try
         {
             if (notificationListener == null) notificationListener = UserNotificationListener.Current;
             if (notificationListener.GetAccessStatus() != UserNotificationListenerAccessStatus.Allowed)
             {
-                SetToastNotices(new List<IslandNotice>());
+                if (++emptyReads >= 2) SetToastNotices(new List<IslandNotice>());
                 nextNoticePoll = now + 4000;
                 return;
             }
@@ -474,7 +480,7 @@ sealed partial class NaiwaIsland
                     using (var digest = SHA256.Create())
                         key = Convert.ToBase64String(digest.ComputeHash(Encoding.UTF8.GetBytes(
                             id + "|" + toast.Id + "|" + toast.CreationTime.UtcTicks)));
-                    seen.Add(key);
+                    if(!seen.Add(key))continue;
                     if (dismissedNotices.Contains(key)) continue;
                     var binding = toast.Notification.Visual.GetBinding(KnownNotificationBindings.ToastGeneric);
                     if (binding == null) continue;
@@ -493,13 +499,14 @@ sealed partial class NaiwaIsland
                 }
                 catch (System.Runtime.InteropServices.COMException) { }
             }
+            if (current.Count<toastNotices.Count && ++emptyReads<2) {nextNoticePoll=now+900;return;}
+            emptyReads=0;
             if (dismissedNotices.RemoveWhere(key => !seen.Contains(key)) > 0) SaveDismissedNotices();
             SetToastNotices(current);
         }
         catch (Exception error)
         {
-            if (!(error is System.Runtime.InteropServices.COMException) && !(error is TimeoutException) &&
-                !(error is UnauthorizedAccessException)) throw;
+            System.Diagnostics.Debug.WriteLine(error.Message);
             nextNoticePoll = now + 5000;
         }
         finally { noticesBusy = false; }
@@ -612,6 +619,7 @@ sealed partial class NaiwaIsland
     {
         try
         {
+            if (TryOriginalWindow(item)) return;
             if (item.App == "QQ")
             {
                 await OpenQqNotification();

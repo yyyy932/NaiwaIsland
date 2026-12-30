@@ -1,0 +1,15 @@
+NaiwaIsland offline translation runtime
+Embedded CPython 3.12.10 (python.org), CTranslate2 4.6.0, SentencePiece 0.2.1, NumPy 1.26.4, PyYAML 6.0.2, setuptools 78.1.1.
+See the accompanying licenses and engine directory for acknowledgements.
+
+Argos Translate package index https://github.com/argosopentech/argospm-index
+Models from https://argos-net.com/v1/translate-en_zh-1_9.argosmodel
+https://argos-net.com/v1/translate-zh_en-1_9.argosmodel
+https://argos-net.com/v1/translate-en_ja-1_1.argosmodel
+https://argos-net.com/v1/translate-en_ko-1_1.argosmodel
+https://argos-net.com/v1/translate-en_fr-1_9.argosmodel
+
+Credits and model-specific notes are included in engine/models/*/README.md.
+OPUS-MT by Jörg Tiedemann and Santhosh Thottingal, EAMT 2020.
+https://creativecommons.org/licenses/by/4.0/
+Packaged weights are unchanged. Stanza resources are omitted. Sentence splitting is done by the local Python script.

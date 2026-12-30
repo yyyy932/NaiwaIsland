@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Net;
@@ -129,6 +129,7 @@ sealed partial class NaiwaIsland
         using (var brush = new SolidBrush(SoundBackground)) g.FillRectangle(brush, 0, 0, width, height);
         using (var edge = Rounded(width - 1, height - 1, Math.Min(23, (height - 1) / 2)))
         using (var pen = new Pen(Color.FromArgb(179, 137, 62))) g.DrawPath(pen, edge);
+        PaintWarmHeader(g,"IP 位置");
     }
 
     static void PaintLocationPin(Graphics g, float x, float y, float scale, Color color)

@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Drawing;
 using System.Threading.Tasks;
 using System.Windows.Forms;
@@ -13,7 +13,7 @@ sealed partial class NaiwaIsland
     readonly Image musicStandbyEyes = Image.FromStream(typeof(NaiwaIsland).Assembly.GetManifestResourceStream("music-standby-eyes.png"));
     float renderedMusicWidth, renderedMusicHeight;
     readonly Image musicBackground = Image.FromStream(typeof(NaiwaIsland).Assembly.GetManifestResourceStream("music-background.png"));
-    Button switchIsland, musicPrevious, musicToggle, musicNext, musicClose, musicDirectory;
+    Button lyricEntry,switchIsland, musicPrevious, musicToggle, musicNext, musicClose, musicDirectory;
     bool musicPrimary, musicExpanded, mediaBusy;
     long nextMediaPoll;
     string song = "暂无媒体播放", artist = "";
@@ -45,10 +45,14 @@ sealed partial class NaiwaIsland
         musicPrevious = MakeButton("上一首", 15, 94, 102, 32, async delegate { await SendMedia("previous"); });
         musicToggle = MakeButton("播放", 125, 94, 102, 32, async delegate { await SendMedia("toggle"); });
         musicNext = MakeButton("下一首", 235, 94, 102, 32, async delegate { await SendMedia("next"); });
-        musicDirectory = MakeButton("目录 · 打开播放器", 15, 136, 322, 29, delegate { OpenPlayer(); });
+        musicDirectory = MakeButton("目录 · 打开播放器", 15, 136, 280, 29, delegate { OpenPlayer(); });
+        lyricEntry=MakeButton("",304,135,31,31,delegate{ImportLyrics();});
+        ((PillButton)lyricEntry).Glyph=ToolIcon.Lyrics;
+        lyricEntry.AccessibleName="导入同步歌词";hints.SetToolTip(lyricEntry,"导入当前歌曲的 LRC 歌词");
         musicClose = MakeButton("×", 313, 7, 31, 31, delegate { SetMusicExpanded(false); });
         musicClose.AccessibleName = "收起音乐控制";
-        foreach (var button in new[] { musicPrevious, musicToggle, musicNext, musicDirectory, musicClose })
+        hints.SetToolTip(musicPrevious,"上一首");hints.SetToolTip(musicNext,"下一首");hints.SetToolTip(musicToggle,"播放 / 暂停");
+        foreach (var button in new[] { musicPrevious, musicToggle, musicNext, musicDirectory, lyricEntry, musicClose })
             ((PillButton)button).OutlineOnly = true;
     }
 
@@ -93,6 +97,7 @@ sealed partial class NaiwaIsland
         musicToggle.Left = origin + Px(125);
         musicNext.Left = origin + Px(235);
         musicDirectory.Left = origin + Px(15);
+        lyricEntry.Left=origin+Px(304);
         musicClose.Left = origin + Px(313);
         switchIsland.Visible = ShowMusicSwitch;
         ((IslandSwitchButton)switchIsland).SetClockFace(musicPrimary);
@@ -102,7 +107,7 @@ sealed partial class NaiwaIsland
         musicToggle.Enabled = canToggle;
         musicNext.Enabled = canNext;
         musicDirectory.Enabled = playerId.Length > 0;
-        musicClose.Visible = musicPrevious.Visible = musicToggle.Visible = musicNext.Visible = musicDirectory.Visible = panel;
+        musicClose.Visible = musicPrevious.Visible = musicToggle.Visible = musicNext.Visible = musicDirectory.Visible = lyricEntry.Visible = panel;
         musicToggle.Text = mediaPlaying ? "暂停" : "播放";
     }
 
@@ -190,7 +195,9 @@ sealed partial class NaiwaIsland
             var running = System.Diagnostics.Process.GetProcessesByName("QQMusic");
             try
             {
-                if (playerId == "Tencent.QQMusic")
+                if (activeSession!=null && KeepMusic()) return;
+            activeSession=null; canSeek=false;trackLength=0;
+            if (playerId == "Tencent.QQMusic")
                 {
                     foreach (var process in running)
                     {
@@ -270,14 +277,14 @@ sealed partial class NaiwaIsland
                 g.FillRectangle(brush, 48 + bar * 4, 22 - length / 2, 2, length);
             }
         }
-        using (var font = new Font("Microsoft YaHei UI", 14, GraphicsUnit.Pixel))
+        using (var font = new Font("Microsoft YaHei UI",14,musicExpanded?FontStyle.Bold:FontStyle.Regular,GraphicsUnit.Pixel))
         using (var brush = new SolidBrush(ink))
         using (var format = new StringFormat { Trimming = StringTrimming.EllipsisCharacter, FormatFlags = StringFormatFlags.NoWrap })
-            g.DrawString(song, font, brush, new RectangleF(65, 12, Math.Max(30, width - (musicExpanded ? 119 : 130)), 25), format);
+            g.DrawString(!musicExpanded && lyricsOn && CurrentLine().Length>0 ? CurrentLine() : song, font, brush, new RectangleF(65, 12, Math.Max(30, width - (musicExpanded ? 119 : 130)), 25), format);
         if (musicExpanded && height > 145)
         {
             string detail = mediaMessage.Length > 0 ? mediaMessage : artist;
-            if (detail.Length > 0) DrawText(g, detail, 17, 61, 14, foreground, false);
+            PaintTimeline(g,detail,ink);
         }
     }
 
@@ -294,12 +301,12 @@ sealed partial class NaiwaIsland
 
     async void PollMusic(long now)
     {
-        if (mediaBusy || now < nextMediaPoll) return;
-        nextMediaPoll = now + 1000;
+        if (seeking || mediaBusy || now < nextMediaPoll) return;
+        nextMediaPoll = now + (musicPrimary ? 850 : mediaAvailable ? 1600 : 2500);
         mediaBusy = true;
         bool switchWasVisible = ShowMusicSwitch;
         try { await RefreshMusic(); }
-        catch (Exception) { ClearMusic("无法读取 Windows 媒体会话"); }
+        catch (Exception) { mediaManager=null; if (!KeepMusic()) ClearMusic("无法读取 Windows 媒体会话"); }
         finally
         {
             mediaBusy = false;
@@ -308,13 +315,14 @@ sealed partial class NaiwaIsland
                 if (musicPrimary && !mediaAvailable) SetMusicPrimary(false);
                 else if (switchWasVisible != ShowMusicSwitch) ApplyGeometry();
                 SyncMusicControls();
+                if (musicPrimary) Invalidate();
             }
         }
     }
 
     void ClearMusic(string message)
     {
-        mediaAvailable = false;
+        activeSession=null;trackLength=0;canSeek=false;mediaAvailable = false;
         song = "暂无媒体播放";
         artist = "";
         mediaMessage = message;
@@ -332,7 +340,7 @@ sealed partial class NaiwaIsland
     {
         if (mediaManager == null)
             mediaManager = await ReadMedia(GlobalSystemMediaTransportControlsSessionManager.RequestAsync());
-        var session = mediaManager.GetCurrentSession();
+        var session = PickAudio();
         if (session == null || session.GetPlaybackInfo().PlaybackType == MediaPlaybackType.Video)
         {
             if (playerId == "Tencent.QQMusic" && IsQqMusicRunning())
@@ -347,8 +355,12 @@ sealed partial class NaiwaIsland
             return;
         }
         var info = session.GetPlaybackInfo();
-        mediaAvailable = true;
         var properties = await ReadMedia(session.TryGetMediaPropertiesAsync());
+        if ((properties==null || string.IsNullOrWhiteSpace(properties.Title)) && KeepMusic()) return;
+        if(IsDisposed)return;
+        mediaAvailable = true;
+        gapSince=-1;
+        activeSession=session;
         song = properties == null || String.IsNullOrWhiteSpace(properties.Title) ? "当前媒体" : properties.Title;
         artist = properties == null ? "" : properties.Artist ?? "";
         playerId = session.SourceAppUserModelId ?? "";
@@ -359,16 +371,18 @@ sealed partial class NaiwaIsland
         canToggle = info.Controls.IsPlayPauseToggleEnabled ||
             (mediaPlaying ? info.Controls.IsPauseEnabled : info.Controls.IsPlayEnabled);
         mediaMessage = "";
+        UpdateTimeline(session,info);
+        LoadLyrics();
     }
 
     async Task SendMedia(string command)
     {
-        if (mediaBusy || mediaManager == null) return;
+        if (mediaBusy || mediaManager == null || seeking) return;
         mediaBusy = true;
         try
         {
-            var session = mediaManager.GetCurrentSession();
-            if (session == null) { ClearMusic("请在音乐软件里开始播放"); return; }
+            var session = activeSession;
+            if (session == null) return;
             bool accepted;
             switch (command)
             {

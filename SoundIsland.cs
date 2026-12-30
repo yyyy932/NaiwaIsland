@@ -1,11 +1,11 @@
-﻿using System;
+using System;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Runtime.InteropServices;
 
 sealed partial class NaiwaIsland
 {
-    static readonly Color SoundBackground = Color.FromArgb(242, 206, 117);
+    static readonly Color SoundBackground = Color.FromArgb(248, 219, 150);
     static readonly Color SoundInk = Color.FromArgb(74, 51, 13);
     int volumePercent = -1, lastAudibleVolume = 65;
     bool volumeMuted, draggingVolume;
@@ -89,6 +89,7 @@ sealed partial class NaiwaIsland
         using (var edge = Rounded(width - 1, height - 1, Math.Min(23, (height - 1) / 2)))
         using (var pen = new Pen(Color.FromArgb(179, 137, 62)))
             g.DrawPath(pen, edge);
+        PaintWarmHeader(g,brightnessView?"屏幕亮度":"系统音量");
         if (width < 315 || height < 105) return;
         int levelValue = brightnessView ? (draggingVolume && brightnessPreview >= 0 ? brightnessPreview : brightnessPercent)
             : (volumeMuted && volumePercent >= 0 ? 0 : volumePercent);
@@ -97,29 +98,29 @@ sealed partial class NaiwaIsland
             using (var badge = new SolidBrush(Color.FromArgb(255, 226, 160)))
             using (var border = new Pen(Color.FromArgb(177, 138, 65)))
             {
-                g.FillEllipse(badge, 16, 48, 37, 37);
-                g.DrawEllipse(border, 16, 48, 37, 37);
+                g.FillEllipse(badge, 16, 57, 37, 37);
+                g.DrawEllipse(border, 16, 57, 37, 37);
             }
-            DrawSun(g, 34.5f, 66.5f, 1.15f, SoundInk);
+            DrawSun(g, 34.5f, 75.5f, 1.15f, SoundInk);
         }
         float x = 65 + 228 * Math.Max(0, levelValue) / 100f;
-        using (var rail = new Pen(Color.FromArgb(193, 153, 81), 5))
-        using (var fill = new Pen(Color.FromArgb(128, 80, 26), 5))
+        using (var rail = new Pen(Color.FromArgb(207, 170, 99), 7))
+        using (var fill = new Pen(Color.FromArgb(119, 80, 35), 7))
         using (var dot = new SolidBrush(Color.FromArgb(140, 86, 25)))
         using (var trim = new Pen(Color.FromArgb(255, 242, 202), 2))
         {
             rail.StartCap = rail.EndCap = fill.StartCap = fill.EndCap = LineCap.Round;
-            g.DrawLine(rail, 65, 66.5f, 293, 66.5f);
-            if (x > 65) g.DrawLine(fill, 65, 66.5f, x, 66.5f);
-            g.FillEllipse(dot, x - 8, 58.5f, 16, 16);
-            g.DrawEllipse(trim, x - 8, 58.5f, 16, 16);
+            g.DrawLine(rail, 65, 75.5f, 293, 75.5f);
+            if (x > 65) g.DrawLine(fill, 65, 75.5f, x, 75.5f);
+            g.FillEllipse(dot, x - 8, 67.5f, 16, 16);
+            g.DrawEllipse(trim, x - 8, 67.5f, 16, 16);
         }
         string level = levelValue < 0 ? "—" : levelValue + "%";
-        DrawText(g, level, 307, 58, 15, SoundInk, true);
+        DrawText(g, level, 304, 66, 15, SoundInk, true);
         if (brightnessView && brightnessError.Length != 0)
-            DrawText(g, brightnessError, 65, 90, 12, SoundInk, false);
+            DrawText(g, brightnessError, 65, 98, 12, SoundInk, false);
         if (soundView && soundErrorClock != null && soundErrorClock.ElapsedMilliseconds < 2500)
-            DrawText(g, "无法调整输出音量", 65, 90, 12, SoundInk, false);
+            DrawText(g, "无法调整输出音量", 65, 98, 12, SoundInk, false);
     }
 
     static void WithSound(Action<AudioVolume> action)

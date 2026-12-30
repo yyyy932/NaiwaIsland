@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Drawing;
 using System.IO;
 using System.Linq;
@@ -62,10 +62,10 @@ sealed partial class NaiwaIsland
             noteClose = MakeButton("×", 313, 7, 31, 31, delegate { SetOpen(false); });
             noteClose.AccessibleName = "收起小笔记本";
             notePaper = new Panel {
-                Bounds = new Rectangle(Px(16), Px(45), Px(264), Px(165)),
+                Bounds = new Rectangle(Px(17), Px(46), Px(262), Px(163)),
                 BackColor = secondary, Padding = new Padding(Px(10))
             };
-            using (var outline = Rounded(notePaper.Width, notePaper.Height, Px(13)))
+            using (var outline = Rounded(notePaper.Width, notePaper.Height, Px(14)))
                 notePaper.Region = new Region(outline);
             Controls.Add(notePaper);
             noteEditor = new TextBox {
@@ -74,8 +74,8 @@ sealed partial class NaiwaIsland
                 Font = new Font("Microsoft YaHei UI", 11), AccessibleName = "笔记正文",
                 Dock = DockStyle.Fill, MaxLength = 0
             };
-            notePaper.Controls.Add(noteEditor);
-            noteStatus = new Label { Text = "新笔记", ForeColor = accent, BackColor = background,
+            notePaper.Controls.Add(noteEditor);noteEditor.GotFocus+=delegate{Invalidate();};noteEditor.LostFocus+=delegate{Invalidate();};
+            noteStatus = new Label { Text = "新笔记", Font=new Font("Microsoft YaHei UI",10,FontStyle.Bold), ForeColor = accent, BackColor = background,
                 Bounds = new Rectangle(Px(16), Px(12), Px(115), Px(25)), AutoEllipsis = true };
             Controls.Add(noteStatus);
             noteEditor.TextChanged += delegate { noteChanged = true; noteStatus.Text = "未保存"; };
@@ -84,6 +84,7 @@ sealed partial class NaiwaIsland
             };
             noteDirectory = MakeButton("目录", 288, 48, 49, 49, delegate { OpenNoteDirectory(); });
             noteSave = MakeButton("保存", 288, 106, 49, 49, delegate { SaveNote(); });
+            ((PillButton)noteSave).Primary=true;noteSave.ForeColor=background;
             noteDelete = MakeButton("删除", 288, 164, 49, 49, delegate {
                 if (notePath == null && noteEditor.TextLength == 0) return;
                 if (MessageBox.Show(this, "确定删除这页笔记吗？", "小笔记本", MessageBoxButtons.YesNo,
@@ -124,6 +125,7 @@ sealed partial class NaiwaIsland
             }
             else
             {
+                Tile(g,Px(14),Px(43),Px(268),Px(169),Px(14),Ink.Paper,noteEditor.Focused?Ink.Gold:Ink.Rule);
                 g.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBicubic;
                 using (var colors = new System.Drawing.Imaging.ImageAttributes())
                 {
@@ -163,10 +165,24 @@ sealed partial class NaiwaIsland
             finally { if (temp != null && File.Exists(temp)) { try { File.Delete(temp); } catch (IOException) {} } }
         }
 
+        public bool ConfirmExit(){
+            if(!noteChanged)return true;
+            var answer=MessageBox.Show(island,"退出前保存这页笔记吗？","小笔记本",MessageBoxButtons.YesNoCancel);
+            if(answer==DialogResult.Yes){SaveNote();return !noteChanged;}
+            return answer==DialogResult.No;
+        }
+        public void InsertClip(string value) {
+            SetOpen(true);
+            noteEditor.SelectedText = value;
+            noteEditor.Focus();
+        }
+
         void OpenNoteDirectory()
         {
             var list = new ContextMenuStrip { ShowImageMargin = false, BackColor = secondary, ForeColor = foreground };
             list.Closed += delegate { BeginInvoke(new Action(list.Dispose)); };
+            list.Items.Add("剪贴板历史",null,delegate { island.OpenDrawer(true); });
+            list.Items.Add("文件置物架",null,delegate { island.OpenDrawer(false); });
             list.Items.Add("＋ 新建笔记", null, delegate { SelectNote(null); });
             try {
                 if (Directory.Exists(noteFolder))
@@ -177,7 +193,7 @@ sealed partial class NaiwaIsland
                         list.Items.Add((title.Length > 24 ? title.Substring(0, 24) + "…" : title).Replace("&", "&&"), null, delegate { SelectNote(path); });
                     }
             } catch (Exception ex) { MessageBox.Show(this, ex.Message, "读取目录失败"); }
-            list.Show(noteDirectory, new Point(0, noteDirectory.Height));
+            StyleMenu(list);list.Show(noteDirectory, new Point(0, noteDirectory.Height));
         }
 
         void DeleteCurrentNote()

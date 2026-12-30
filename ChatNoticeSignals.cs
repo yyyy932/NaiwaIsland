@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
@@ -21,6 +21,7 @@ sealed partial class NaiwaIsland
     {
         base.OnShown(e);
         if (testOutput != null) return;
+        StartPlus();
         shellHookMessage = RegisterWindowMessage("SHELLHOOK");
         shellHookRegistered = shellHookMessage != 0 && RegisterShellHookWindow(Handle);
         chatMonitor = new CancellationTokenSource();
@@ -33,8 +34,9 @@ sealed partial class NaiwaIsland
         if (shellHookRegistered && message.Msg == shellHookMessage && message.WParam.ToInt64() == ShellFlash)
         {
             string app = ChatAppFromWindow(message.LParam);
-            if (app != null && app != ChatAppFromWindow(GetForegroundWindow())) ReceiveChatSignal(app);
+            if (app != null && app != ChatAppFromWindow(GetForegroundWindow())) { ReceiveChatSignal(app, message.LParam); WakeNotices(); }
         }
+        if (message.Msg == 0x31D && clipOn) CaptureClip();
         base.WndProc(ref message);
     }
 
@@ -78,6 +80,7 @@ sealed partial class NaiwaIsland
             {
                 while (!cancellation.IsCancellationRequested)
                 {
+                    if (!audioOn) { await Task.Delay(1500,cancellation).ConfigureAwait(false); continue; }
                     long now = elapsed.ElapsedMilliseconds;
                     bool heardWechat = false, heardQq = false;
                     meter.Read(now, (app, peak) => {
@@ -134,17 +137,25 @@ sealed partial class NaiwaIsland
         return null;
     }
 
-    void ReceiveChatSignal(string app)
+    void ReceiveChatSignal(string app, IntPtr source = default(IntPtr))
     {
         var now = DateTimeOffset.UtcNow;
+        uint pid = 0;
+        if(source!=IntPtr.Zero) GetWindowThreadProcessId(source,out pid);
+        string identity=app+"|"+pid;
         DateTimeOffset last;
-        if (lastChatSignal.TryGetValue(app, out last) && now - last < TimeSpan.FromSeconds(1.8)) return;
-        lastChatSignal[app] = now;
-        if (toastNotices.Any(item => item.App == app && NearChatSignal(item.Created, now)) ||
-            signalNotices.Any(item => item.App == app && item.Preview.Length > 0 && NearChatSignal(item.Created, now)))
+        if (lastChatSignal.TryGetValue(identity, out last) && now - last < TimeSpan.FromSeconds(1.8)) return;
+        lastChatSignal[identity] = now;
+        var recent = toastNotices.Where(item=>item.App==app && NearChatSignal(item.Created,now)
+            && (item.SourcePid==0 || pid==0 || item.SourcePid==pid)).OrderByDescending(item=>item.Created).FirstOrDefault();
+        if(recent!=null){
+            if(pid!=0){recent.SourcePid=pid;recent.SourceWindow=source;}
+            return;
+        }
+        if (signalNotices.Any(item => item.App == app && (item.Preview.Length > 0 || item.SourcePid==pid || pid==0 || item.SourcePid==0) && NearChatSignal(item.Created, now)))
             return;
         signalNotices.Add(new IslandNotice {
-            Key = "chat-signal|" + app + "|" + now.UtcTicks,
+            SourceWindow=source, SourcePid=pid, Key = "chat-signal|" + identity + "|" + now.UtcTicks,
             App = app,
             AppId = "",
             Created = now,
@@ -162,9 +173,15 @@ sealed partial class NaiwaIsland
 
     void SetToastNotices(List<IslandNotice> current)
     {
+        foreach(var item in current) {
+            var prior=toastNotices.FirstOrDefault(x=>x.Key==item.Key);
+            if(prior==null) prior=signalNotices.Where(x=>x.App==item.App && NearChatSignal(x.Created,item.Created))
+                .OrderBy(x=>(x.Created-item.Created).Duration()).FirstOrDefault();
+            if(prior!=null) {item.SourceWindow=prior.SourceWindow;item.SourcePid=prior.SourcePid;}
+        }
         toastNotices = current;
         signalNotices.RemoveAll(signal => current.Any(item => item.App == signal.App &&
-            NearChatSignal(item.Created, signal.Created) &&
+            (item.SourcePid==0 || signal.SourcePid==0 || signal.SourcePid==item.SourcePid) && NearChatSignal(item.Created, signal.Created) &&
             (signal.Preview.Length == 0 || signal.Preview == item.Preview)));
         PublishNotices();
     }
