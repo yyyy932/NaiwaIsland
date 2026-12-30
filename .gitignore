@@ -5,5 +5,6 @@
 /*.dll
 /engine/*
 !/engine/translate.py
+!/engine/photo_ocr.py
 *.zip
 __pycache__/

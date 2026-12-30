@@ -17,7 +17,7 @@
 - **音乐**支持切歌、播放暂停、进度跳转和本地 LRC 同步歌词。时间轴及跳转需要播放器支持 Windows 媒体会话。
 - **通知**可查看、逐条移除或清空灵动岛里的消息。首次使用可右键主岛选择「通知权限」。
 - **笔记、剪贴板和文件**支持写笔记、将剪贴板文本插入笔记、拖入文件暂存和多选拖出。
-- **离线框选翻译**可识别中英文，支持简体中文、英语、日语、韩语、法语五种目标语言。需安装对应的 Windows OCR 语言包，也可手动粘贴原文。
+- **离线框选翻译**可识别照片和截图里的中英文，支持简体中文、英语、日语、韩语、法语五种目标语言。遇到小字、浅色字或漏字，点「增强重识」可重新处理同一选区。默认使用内置 PP-OCRv6 模型，备用的 Windows OCR 需要对应语言包。
 - **AI 额度**可读取本机 Codex 记录。Claude、Gemini 和 Grok 仅在检测到兼容且有效的本地用量快照时出现。
 
 ## 数据和权限
@@ -36,8 +36,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\build.ps1
 
 构建脚本使用 .NET Framework 编译器和 Windows Runtime 元数据，首次构建时会从 NuGet 下载缺少的依赖并校验 SHA-256。离线构建可先将同版本便携包根目录下的六个 DLL 放入源码目录。
 
-构建结果为仓库根目录下的 `NaiwaIsland.exe`。运行离线翻译还需将同版本便携包中的 `engine` 目录复制到程序旁。仓库包含翻译脚本，完整的 Python 运行环境和模型随便携版提供。
+构建结果为仓库根目录下的 `NaiwaIsland.exe`。运行离线识别和翻译还需将同版本便携包中的 `engine` 目录复制到程序旁。仓库包含识别和翻译脚本，完整的 Python 运行环境和模型随便携版提供。
 
 ## 致谢
 
-部分功能参考[岛仔](https://github.com/Renly1994/xiaotang-daozai/tree/ae17966)的实现。相关许可见 [Daozai-MIT.txt](Daozai-MIT.txt)。图形库、翻译引擎和模型的来源及许可见 [licenses](licenses/)。
+部分功能参考[岛仔](https://github.com/Renly1994/xiaotang-daozai/tree/ae17966)的实现。相关许可见 [Daozai-MIT.txt](Daozai-MIT.txt)。照片识别使用 [RapidOCR](https://github.com/RapidAI/RapidOCR)、[PaddleOCR](https://github.com/PaddlePaddle/PaddleOCR) 和 [ONNX Runtime](https://github.com/microsoft/onnxruntime)。相关组件及模型许可见 [licenses](licenses/) 和便携版的 `engine/ocr_lib`。
